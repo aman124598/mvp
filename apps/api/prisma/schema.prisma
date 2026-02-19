@@ -1,0 +1,192 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Prompts ────────────────────────────────────────────────────────────────
+
+model Prompt {
+  id          String          @id @default(cuid())
+  title       String
+  description String?
+  tags        String[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  versions    PromptVersion[]
+
+  @@index([tags])
+  @@map("prompts")
+}
+
+model PromptVersion {
+  id            String       @id @default(cuid())
+  versionNumber Int
+  content       String       @db.Text
+  systemMessage String?      @db.Text
+  modelId       String?
+  temperature   Float?
+  maxTokens     Int?
+  parameters    Json         @default("{}")
+  createdAt     DateTime     @default(now())
+  prompt        Prompt       @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  promptId      String
+  outputs       Output[]
+  sources       VersionSource[]
+
+  @@unique([promptId, versionNumber])
+  @@index([promptId])
+  @@map("prompt_versions")
+}
+
+// ─── Outputs ─────────────────────────────────────────────────────────────────
+
+model Output {
+  id              String           @id @default(cuid())
+  content         String           @db.Text
+  modelId         String
+  tokenCount      Int?
+  latencyMs       Int?
+  score           Float?
+  evaluation      String?          @db.Text
+  tags            String[]
+  createdAt       DateTime         @default(now())
+  promptVersion   PromptVersion    @relation(fields: [promptVersionId], references: [id], onDelete: Cascade)
+  promptVersionId String
+  images          OutputImage[]
+  emotionAnalysis EmotionAnalysis?
+
+  @@index([promptVersionId])
+  @@index([tags])
+  @@index([modelId])
+  @@map("outputs")
+}
+
+model OutputImage {
+  id        String   @id @default(cuid())
+  url       String
+  caption   String?
+  createdAt DateTime @default(now())
+  output    Output   @relation(fields: [outputId], references: [id], onDelete: Cascade)
+  outputId  String
+
+  @@map("output_images")
+}
+
+// ─── Sources ──────────────────────────────────────────────────────────────────
+
+enum SourceType {
+  PDF
+  IMAGE
+  URL
+  TEXT
+}
+
+enum SourceStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model Source {
+  id          String          @id @default(cuid())
+  name        String
+  type        SourceType
+  status      SourceStatus    @default(PENDING)
+  checksum    String?         @unique
+  fileUrl     String?
+  originUrl   String?
+  rawText     String?         @db.Text
+  cleanedText String?         @db.Text
+  pageCount   Int?
+  wordCount   Int?
+  ocrConfidence Float?
+  metadata    Json            @default("{}")
+  tags        String[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  versions    VersionSource[]
+  processingJobs ProcessingJob[]
+  emotionAnalysis EmotionAnalysis?
+
+  @@index([type])
+  @@index([status])
+  @@index([tags])
+  @@map("sources")
+}
+
+model VersionSource {
+  id              String        @id @default(cuid())
+  promptVersion   PromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Cascade)
+  promptVersionId String
+  source          Source        @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  sourceId        String
+  createdAt       DateTime      @default(now())
+
+  @@unique([promptVersionId, sourceId])
+  @@map("version_sources")
+}
+
+// ─── Emotion Analysis ─────────────────────────────────────────────────────────
+
+model EmotionAnalysis {
+  id             String   @id @default(cuid())
+  targetType     String   // "OUTPUT" | "SOURCE"
+  language       String
+  dominantEmotion String
+  confidence     Float
+  joy            Float    @default(0)
+  sadness        Float    @default(0)
+  anger          Float    @default(0)
+  fear           Float    @default(0)
+  surprise       Float    @default(0)
+  disgust        Float    @default(0)
+  trust          Float    @default(0)
+  anticipation   Float    @default(0)
+  rawScores      Json     @default("{}")
+  createdAt      DateTime @default(now())
+  output         Output?  @relation(fields: [outputId], references: [id], onDelete: Cascade)
+  outputId       String?  @unique
+  source         Source?  @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  sourceId       String?  @unique
+
+  @@index([dominantEmotion])
+  @@map("emotion_analyses")
+}
+
+// ─── Processing Jobs ──────────────────────────────────────────────────────────
+
+enum JobType {
+  PROCESS_SOURCE
+  EMOTION_ANALYSIS
+  OCR
+}
+
+enum JobStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  FAILED
+}
+
+model ProcessingJob {
+  id        String    @id @default(cuid())
+  type      JobType
+  status    JobStatus @default(PENDING)
+  payload   Json      @default("{}")
+  result    Json?
+  error     String?
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  source    Source?   @relation(fields: [sourceId], references: [id])
+  sourceId  String?
+
+  @@index([status])
+  @@index([type])
+  @@map("processing_jobs")
+}
